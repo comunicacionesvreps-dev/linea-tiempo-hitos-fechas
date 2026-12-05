@@ -40,7 +40,6 @@
   #menuBtn{ display:none; }
   #helpBtn,#toggleSidebar,#goToday{ order:1; }
   #toggleText{ order:2; } #addBtn{ order:3; } #dlBtn{ order:3; } #clearBtn{ order:4; }
-  .fold{ display:none; }
   .tbtns{ display:flex; align-items:center; gap:2px; }
   .touch #menuBtn{ display:inline-block; order:1; font-size:18px; line-height:1; padding:6px 14px; min-height:36px; }
   .touch #toggleText,.touch #addBtn{ min-height:36px; }
@@ -54,7 +53,6 @@
   .touch #menuBtn:hover,.touch #menuBtn:active{ background:var(--accent-dark); }
   .touch .note .ncolor{ width:22px; height:22px; }
   .touch .note button.del,.touch .note button.fold{ min-width:36px; min-height:36px; font-size:18px; }
-  .touch .texts-hidden .note.open button.fold{ display:inline-block; border:none; background:transparent; color:rgba(44,38,32,.65); cursor:pointer; padding:2px 4px; }
   @media (max-width:520px){ .touch h1{ display:none; } }
   #sidebar{
     position:fixed; top:0; left:0; bottom:0; width:230px; z-index:55;
@@ -109,6 +107,8 @@
   .note .ncolor{ width:15px; height:15px; border-radius:50%; cursor:pointer; border:2px solid rgba(255,255,255,.7); box-shadow:0 0 0 1px rgba(44,38,32,.25); }
   .note button.del{ border:none; background:transparent; color:rgba(44,38,32,.55); font-size:15px; cursor:pointer; padding:2px 4px; }
   .note button.del:hover{ color:rgba(44,38,32,.9); }
+  .note button.fold{ border:none; background:transparent; color:rgba(44,38,32,.55); font-size:17px; font-weight:700; line-height:1; cursor:pointer; padding:2px 6px; }
+  .note button.fold:hover{ color:rgba(44,38,32,.9); }
   .note{ padding-bottom:14px; }
   .drow{ display:flex; gap:4px; margin-top:8px; align-items:center; }
   .drow select,.drow input{
@@ -123,12 +123,12 @@
     font-family:inherit; font-size:13.5px; line-height:1.4; color:inherit; outline:none; cursor:text;
   }
   /* Textos ocultos: cada hito se reduce a un banderín del mismo color, centrado sobre su asta */
-  .texts-hidden .note:not(.open){
+  .texts-hidden .note:not(.open), .note.folded{
     width:44px; min-height:30px; height:30px; padding:0; margin-left:68px; box-shadow:none; border-radius:0;
     clip-path:polygon(0 0, 100% 0, 80% 50%, 100% 100%, 0 100%);
   }
-  .texts-hidden .note:not(.open) > *{ display:none; }
-  .texts-hidden .note:not(.open) > .ychip{ display:flex; align-items:center; justify-content:center; height:100%; padding-right:7px; font-size:11px; font-weight:800; }
+  .texts-hidden .note:not(.open) > *, .note.folded > *{ display:none; }
+  .texts-hidden .note:not(.open) > .ychip, .note.folded > .ychip{ display:flex; align-items:center; justify-content:center; height:100%; padding-right:7px; font-size:11px; font-weight:800; }
 
   /* Fechas: mojones de año, bandera "Hoy", horizonte */
   .decor{ position:absolute; pointer-events:none; }
@@ -471,9 +471,9 @@
       save();
     });
     var fold = document.createElement('button');
-    fold.type = 'button'; fold.className = 'fold'; fold.textContent = '–'; fold.title = 'Cerrar hito'; fold.setAttribute('aria-label', 'Cerrar hito');
+    fold.type = 'button'; fold.className = 'fold'; fold.textContent = '–'; fold.title = 'Ocultar este hito'; fold.setAttribute('aria-label', 'Ocultar este hito');
     fold.addEventListener('pointerdown', function(ev){ ev.stopPropagation(); });
-    fold.addEventListener('click', function(ev){ ev.stopPropagation(); toggleOpen(n, false); });
+    fold.addEventListener('click', function(ev){ ev.stopPropagation(); if(hideText) toggleOpen(n, false); else setFolded(n, true); });
     var tb = document.createElement('div'); tb.className = 'tbtns'; tb.appendChild(fold); tb.appendChild(del);
     top.appendChild(colorDot); top.appendChild(tb);
     el.appendChild(top);
@@ -564,6 +564,7 @@
       if(ev.type === 'pointerup' && ev.pointerType === 'touch'){
         lastTouchToggle = Date.now();
         if(!moved && hideText && !n.open) toggleOpen(n, true, true);
+        else if(!moved && !hideText && n.folded) setFolded(n, false);
       }
     }
     el.addEventListener('pointerup', endDrag);
@@ -573,6 +574,7 @@
       ev.stopPropagation();
       if(Date.now() - lastTouchToggle < 800) return;
       if(ev.target === ta || ev.target === del || ev.target === colorDot || ev.target === fold || ev.target.closest('.drow')) return;
+      if(!hideText){ if(n.folded) setFolded(n, false); return; }
       toggleOpen(n);
     });
 
@@ -582,6 +584,7 @@
   function attachNote(n){
     var nel = makeNoteEl(n);
     if(n.open) nel.classList.add('open');
+    if(n.folded && !hideText){ nel.classList.add('folded'); nel.title = n.text || ''; }
     canvas.appendChild(nel);
     var mast = document.createElement('div');
     mast.className = 'mast'; mast.id = 'mast-' + n.id;
@@ -667,14 +670,26 @@
     });
   }
 
+  /* ---------- Ocultar un solo hito (botón «–» del cuadro) ---------- */
+  function setFolded(n, v){
+    var el = document.getElementById('note-' + n.id);
+    if(!el) return;
+    n.folded = v;
+    el.classList.toggle('folded', v);
+    el.title = v ? (n.text || '') : '';
+    clampY(n);
+    updateMast(n);
+    save();
+  }
+
   /* ---------- Mostrar / ocultar textos ---------- */
   function setHideText(v){
     hideText = v;
     canvas.classList.toggle('texts-hidden', hideText);
     notes.forEach(function(n){
-      n.open = false;
+      n.open = false; n.folded = false;
       var el = document.getElementById('note-' + n.id);
-      if(el){ el.classList.remove('open'); el.title = hideText ? (n.text || '') : ''; }
+      if(el){ el.classList.remove('open', 'folded'); el.title = hideText ? (n.text || '') : ''; }
       clampY(n);
       updateMast(n);
     });
