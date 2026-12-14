@@ -76,11 +76,13 @@
     position:absolute; inset:0; left:230px;
     background-image: radial-gradient(var(--line) 1px, transparent 1px);
     background-size: 22px 22px;
-    overflow:auto; touch-action:pan-x pan-y;
+    overflow:auto; touch-action:pan-x pan-y; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
     transition:left .2s ease;
   }
   #board.full{ left:0; }
-  #canvas{ position:relative; width:2600px; height:780px; }
+  #zoomWrap{ position:relative; overflow:hidden; width:2600px; height:780px; }
+  #canvas{ position:absolute; left:0; top:0; width:2600px; height:780px; transform-origin:0 0; }
+
 
   #roadSvg{ position:absolute; left:0; top:0; pointer-events:none; }
   #roadBase{ stroke:var(--road); stroke-width:16; fill:none; stroke-linecap:round; stroke-linejoin:round;
@@ -103,6 +105,11 @@
     cursor:grab; touch-action:none;
   }
   .note.dragging{ cursor:grabbing; z-index:999; box-shadow:0 20px 30px -12px rgba(0,0,0,.45); }
+  /* Táctil: deslizar sobre un hito recorre la línea; mantener presionado lo agarra; un toque permite escribir */
+  .touch .note{ touch-action:pan-x pan-y; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  .touch .note.dragging{ transform:scale(1.04); }
+  .touch .note textarea{ pointer-events:none; }
+  .touch .note.editing textarea{ pointer-events:auto; -webkit-user-select:text; user-select:text; }
   .note .top{ display:flex; justify-content:space-between; align-items:center; margin-bottom:2px; }
   .note .ncolor{ width:15px; height:15px; border-radius:50%; cursor:pointer; border:2px solid rgba(255,255,255,.7); box-shadow:0 0 0 1px rgba(44,38,32,.25); }
   .note button.del{ border:none; background:transparent; color:rgba(44,38,32,.55); font-size:15px; cursor:pointer; padding:2px 4px; }
@@ -281,13 +288,13 @@
 </div>
 
 <div id="board">
-  <div id="canvas">
+  <div id="zoomWrap"><div id="canvas">
     <svg id="roadSvg" width="2600" height="780" aria-hidden="true">
       <path id="roadHorizon" d=""></path>
       <path id="roadBase" d=""></path>
       <path id="roadTexture" d=""></path>
     </svg>
-  </div>
+  </div></div>
   <div id="empty">Tu línea de tiempo está vacía.<br><b>Haz doble clic</b> en la pantalla para crear tu primer hito.</div>
 </div>
 
@@ -329,6 +336,8 @@
   var coach = document.getElementById('coach');
   var toggleTextBtn = document.getElementById('toggleText');
   var clearBtn = document.getElementById('clearBtn');
+  var zoomWrap = document.getElementById('zoomWrap');
+  var Z = 1, ZMIN = 0.35, ZMAX = 1.6, pinching = false;
 
   var ROAD = { width:2600, startY:620, endY:440, amplitude:30, wavelength:900 };
   var _now = new Date();
@@ -506,6 +515,7 @@
     ta.value = n.text || '';
     ta.addEventListener('pointerdown', function(ev){ ev.stopPropagation(); });
     ta.addEventListener('input', function(){ n.text = ta.value; save(); });
+    ta.addEventListener('blur', function(){ el.classList.remove('editing'); });
     el.appendChild(ta);
 
     var drow = document.createElement('div'); drow.className = 'drow';
@@ -533,8 +543,8 @@
     var dragging = false, offX = 0, offY = 0, lastX = 0, lastY = 0, startX = 0, startY = 0, moved = false, raf = 0, lastTouchToggle = 0;
     function applyDrag(){
       var br = board.getBoundingClientRect();
-      var x = lastX - br.left + board.scrollLeft - offX;
-      var y = lastY - br.top + board.scrollTop - offY;
+      var x = (lastX - br.left + board.scrollLeft) / Z - offX;
+      var y = (lastY - br.top + board.scrollTop) / Z - offY;
       var m = xToDate(x + 90);
       x = dateToX(m) - 90;
       y = Math.max(10, Math.min(y, roadY(x + 90) - (el.offsetHeight + 30)));
@@ -559,35 +569,60 @@
       }
       raf = requestAnimationFrame(edgeLoop);
     }
+    var pending = false, holdTimer = 0, pid = null;
+    function beginDrag(){
+      pending = false; dragging = true; moved = false;
+      el.classList.add('dragging');
+      try{ el.setPointerCapture(pid); }catch(e){}
+      var br = board.getBoundingClientRect();
+      offX = (startX - br.left + board.scrollLeft) / Z - n.x;
+      offY = (startY - br.top + board.scrollTop) / Z - n.y;
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(edgeLoop);
+    }
     el.addEventListener('pointerdown', function(ev){
       if(ev.target === ta || ev.target === del || ev.target === colorDot || ev.target === fold || ev.target.closest('.drow')) return;
-      dragging = true; moved = false;
-      startX = lastX = ev.clientX; startY = lastY = ev.clientY;
-      el.classList.add('dragging');
-      el.setPointerCapture(ev.pointerId);
-      var br = board.getBoundingClientRect();
-      offX = ev.clientX - br.left + board.scrollLeft - n.x;
-      offY = ev.clientY - br.top + board.scrollTop - n.y;
-      cancelAnimationFrame(raf); raf = requestAnimationFrame(edgeLoop);
+      startX = lastX = ev.clientX; startY = lastY = ev.clientY; pid = ev.pointerId; moved = false;
+      if(ev.pointerType === 'touch'){
+        /* Táctil: deslizar recorre la línea; mantener presionado un instante agarra el hito */
+        pending = true; clearTimeout(holdTimer);
+        holdTimer = setTimeout(function(){
+          if(!pending || pinching){ pending = false; return; }
+          beginDrag();
+          if(navigator.vibrate){ try{ navigator.vibrate(12); }catch(e){} }
+        }, 300);
+        return;
+      }
+      beginDrag();
     });
     el.addEventListener('pointermove', function(ev){
-      if(!dragging) return;
+      if(pending){
+        if(Math.abs(ev.clientX - startX) > 8 || Math.abs(ev.clientY - startY) > 8){ pending = false; clearTimeout(holdTimer); }
+        return;
+      }
+      if(!dragging || pinching) return;
       lastX = ev.clientX; lastY = ev.clientY;
       if(Math.abs(lastX - startX) > 6 || Math.abs(lastY - startY) > 6) moved = true;
       applyDrag();
     });
+    el.addEventListener('touchmove', function(ev){ if(dragging && ev.cancelable) ev.preventDefault(); }, { passive:false });
+    el.addEventListener('contextmenu', function(ev){ if(IS_TOUCH) ev.preventDefault(); });
     function endDrag(ev){
-      if(!dragging) return;
-      dragging = false;
-      cancelAnimationFrame(raf);
-      el.classList.remove('dragging');
-      try{ el.releasePointerCapture(ev.pointerId); }catch(e){}
-      save();
-      /* Táctil: un solo toque sobre un banderín lo abre (y cierra los demás) */
-      if(ev.type === 'pointerup' && ev.pointerType === 'touch'){
+      clearTimeout(holdTimer);
+      var tap = pending && ev.type === 'pointerup';
+      pending = false;
+      if(dragging){
+        dragging = false;
+        cancelAnimationFrame(raf);
+        el.classList.remove('dragging');
+        try{ el.releasePointerCapture(ev.pointerId); }catch(e){}
+        save();
+      }
+      /* Táctil: un toque abre el banderín o deja escribir en el hito */
+      if(tap && ev.pointerType === 'touch'){
         lastTouchToggle = Date.now();
-        if(!moved && hideText && !n.open) toggleOpen(n, true, true);
-        else if(!moved && !hideText && n.folded) setFolded(n, false);
+        if(hideText && !n.open) toggleOpen(n, true, true);
+        else if(!hideText && n.folded) setFolded(n, false);
+        else { el.classList.add('editing'); ta.focus(); }
       }
     }
     el.addEventListener('pointerup', endDrag);
@@ -650,6 +685,7 @@
     M.width = Math.max(MINW, M.todayX + HORIZON);
     ROAD.width = M.width;
     canvas.style.width = M.width + 'px';
+    applyZoom();
     var svg = document.getElementById('roadSvg');
     svg.setAttribute('width', M.width);
     document.getElementById('roadBase').setAttribute('d', buildRoadPath(0, M.todayX));
@@ -729,8 +765,14 @@
       input:true },
     { lead:'Guíate con los activadores para crear los hitos:',
       rest:'son frases cortas que te ayudan a recordar.', arrow:true },
+    IS_TOUCH ?
+    { lead:'Toca dos veces la pantalla para crear un hito.',
+      rest:'Para moverlo, mantenlo presionado un instante y arrástralo. Desliza el dedo para recorrer la línea y pellizca para acercar o alejar.' } :
     { lead:'Doble clic en la pantalla para crear un hito:',
       rest:'arrástralo hacia los lados para ordenarlo en la línea de tiempo. O hacia arriba y hacia abajo para separarlo de otros.' },
+    IS_TOUCH ?
+    { lead:'Usa el botón «Ocultar textos» para ver solo los banderines.',
+      rest:'Toca un banderín para leer su hito.' } :
     { lead:'Presiona la tecla <kbd>M</kbd> para mostrar el texto de cada hito.',
       rest:'Presiona la tecla <kbd>O</kbd> para ocultarlos.' }
   ];
@@ -1002,10 +1044,10 @@
     document.getElementById(id).addEventListener('click', function(){ setMenu(false); });
   });
   document.getElementById('goToday').addEventListener('click', function(){
-    board.scrollTo({ left:Math.max(0, M.todayX - board.clientWidth / 2), behavior:'smooth' });
+    board.scrollTo({ left:Math.max(0, M.todayX * Z - board.clientWidth / 2), behavior:'smooth' });
   });
   document.getElementById('addBtn').addEventListener('click', function(){
-    addNote(board.scrollLeft + 260 + Math.random()*120);
+    addNote(board.scrollLeft / Z + 260 / Z + Math.random()*120);
   });
   toggleTextBtn.addEventListener('click', function(){ setHideText(!hideText); });
   document.getElementById('toggleSidebar').addEventListener('click', function(){
@@ -1033,8 +1075,8 @@
   var lastTouchCreate = 0, lastTap = null;
   function createAt(cx, cy){
     var br = board.getBoundingClientRect();
-    var x = cx - br.left + board.scrollLeft - 90;
-    var y = cy - br.top + board.scrollTop - 60;
+    var x = (cx - br.left + board.scrollLeft) / Z - 90;
+    var y = (cy - br.top + board.scrollTop) / Z - 60;
     x = Math.max(0, x);
     y = Math.max(10, Math.min(y, roadY(x + 90) - 190));
     addNote(x, y);
@@ -1047,6 +1089,7 @@
   /* Táctil: doble toque para crear un hito (el desplazamiento con el dedo no dispara pointerup) */
   board.addEventListener('pointerup', function(ev){
     if(ev.pointerType !== 'touch') return;
+    if(pinching || Date.now() - lastPinchEnd < 500){ lastTap = null; return; }
     if(ev.target.closest('.note') || ev.target.closest('.startMarker')) return;
     if(hideText) closeAllOpen();
     var now = Date.now();
@@ -1070,8 +1113,56 @@
 
   window.addEventListener('resize', function(){ if(guideOpen) positionCoach(STEPS[guideStep]); });
 
+  /* ---------- Zoom: pellizcar (celular) y Ctrl + rueda o trackpad (computador) ---------- */
+  function clampZ(z){ return Math.max(ZMIN, Math.min(ZMAX, z)); }
+  function applyZoom(){
+    canvas.style.transform = 'scale(' + Z + ')';
+    zoomWrap.style.width = (M.width * Z) + 'px';
+    zoomWrap.style.height = (780 * Z) + 'px';
+  }
+  function setZoom(z, fx, fy){
+    var br = board.getBoundingClientRect();
+    if(fx == null){ fx = br.left + board.clientWidth / 2; fy = br.top + board.clientHeight / 2; }
+    var px = (fx - br.left + board.scrollLeft) / Z, py = (fy - br.top + board.scrollTop) / Z;
+    Z = clampZ(z);
+    applyZoom();
+    board.scrollLeft = px * Z - (fx - br.left);
+    board.scrollTop = py * Z - (fy - br.top);
+  }
+  board.addEventListener('wheel', function(ev){
+    if(!ev.ctrlKey) return;
+    ev.preventDefault();
+    setZoom(Z * Math.exp(-ev.deltaY * 0.01), ev.clientX, ev.clientY);
+  }, { passive:false });
+
+  var pinch = null, lastPinchEnd = 0;
+  function tDist(t){ return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1; }
+  function tMid(t){ return { x:(t[0].clientX + t[1].clientX) / 2, y:(t[0].clientY + t[1].clientY) / 2 }; }
+  board.addEventListener('touchstart', function(ev){
+    if(ev.touches.length !== 2) return;
+    var br = board.getBoundingClientRect(), m = tMid(ev.touches);
+    pinching = true; lastTap = null;
+    pinch = { d0:tDist(ev.touches), z0:Z, px:(m.x - br.left + board.scrollLeft) / Z, py:(m.y - br.top + board.scrollTop) / Z };
+    ev.preventDefault();
+  }, { passive:false });
+  board.addEventListener('touchmove', function(ev){
+    if(!pinch || ev.touches.length < 2) return;
+    ev.preventDefault();
+    var br = board.getBoundingClientRect(), m = tMid(ev.touches);
+    Z = clampZ(pinch.z0 * tDist(ev.touches) / pinch.d0);
+    applyZoom();
+    board.scrollLeft = pinch.px * Z - (m.x - br.left);
+    board.scrollTop = pinch.py * Z - (m.y - br.top);
+  }, { passive:false });
+  function endPinch(ev){
+    if(pinch && ev.touches.length < 2){ pinch = null; pinching = false; lastPinchEnd = Date.now(); }
+  }
+  board.addEventListener('touchend', endPinch);
+  board.addEventListener('touchcancel', endPinch);
+
   /* ---------- Inicio ---------- */
 
+  if(IS_TOUCH) empty.innerHTML = 'Tu línea de tiempo está vacía.<br><b>Toca dos veces</b> la pantalla para crear tu primer hito.';
   var loaded = load();
   notes = loaded.notes;
   startPoint = loaded.startPoint;
@@ -1083,7 +1174,7 @@
   canvas.classList.toggle('texts-hidden', hideText);
   toggleTextBtn.textContent = hideText ? 'Mostrar textos' : 'Ocultar textos';
   renderAll();
-  board.scrollTop = Math.max(0, ROAD.startY + 140 - board.clientHeight);
+  board.scrollTop = Math.max(0, (ROAD.startY + 140) * Z - board.clientHeight);
   if(guideDone){ welcome.classList.add('hidden'); }
   else{
     // La bienvenida muestra un conteo regresivo y luego pasa sola a la guía
