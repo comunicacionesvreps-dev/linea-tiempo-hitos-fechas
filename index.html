@@ -106,7 +106,9 @@
   }
   .note.dragging{ cursor:grabbing; z-index:999; box-shadow:0 20px 30px -12px rgba(0,0,0,.45); }
   /* Táctil: deslizar sobre un hito recorre la línea; mantener presionado lo agarra; un toque permite escribir */
-  .touch .note{ touch-action:pan-x pan-y; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  .touch .note{ touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
+  /* Banderines un poco más grandes en pantallas táctiles, para tocarlos con facilidad */
+  .touch .texts-hidden .note:not(.open), .touch .note.folded{ width:56px; height:38px; min-height:38px; margin-left:62px; }
   .touch .note.dragging{ transform:scale(1.04); }
   .touch .note textarea{ pointer-events:none; }
   .touch .note.editing textarea{ pointer-events:auto; -webkit-user-select:text; user-select:text; }
@@ -569,7 +571,7 @@
       }
       raf = requestAnimationFrame(edgeLoop);
     }
-    var pending = false, holdTimer = 0, pid = null;
+    var pending = false, panning = false, holdTimer = 0, pid = null, sl0 = 0, st0 = 0;
     function beginDrag(){
       pending = false; dragging = true; moved = false;
       el.classList.add('dragging');
@@ -583,33 +585,48 @@
       if(ev.target === ta || ev.target === del || ev.target === colorDot || ev.target === fold || ev.target.closest('.drow')) return;
       startX = lastX = ev.clientX; startY = lastY = ev.clientY; pid = ev.pointerId; moved = false;
       if(ev.pointerType === 'touch'){
-        /* Táctil: deslizar recorre la línea; mantener presionado un instante agarra el hito */
-        pending = true; clearTimeout(holdTimer);
+        /* Táctil: deslizar recorre la línea; mantener presionado agarra el hito; tocar lo abre.
+           El gesto lo maneja el artefacto (no el navegador), para que no se pierda a mitad de camino. */
+        pending = true; panning = false;
+        sl0 = board.scrollLeft; st0 = board.scrollTop;
+        try{ el.setPointerCapture(pid); }catch(e){}
+        clearTimeout(holdTimer);
         holdTimer = setTimeout(function(){
           if(!pending || pinching){ pending = false; return; }
           beginDrag();
-          if(navigator.vibrate){ try{ navigator.vibrate(12); }catch(e){} }
-        }, 300);
+          if(navigator.vibrate){ try{ navigator.vibrate(15); }catch(e){} }
+        }, 280);
         return;
       }
       beginDrag();
     });
     el.addEventListener('pointermove', function(ev){
-      if(pending){
-        if(Math.abs(ev.clientX - startX) > 8 || Math.abs(ev.clientY - startY) > 8){ pending = false; clearTimeout(holdTimer); }
+      if(pinching){
+        if(pending || panning){ pending = false; panning = false; clearTimeout(holdTimer); }
         return;
       }
-      if(!dragging || pinching) return;
+      if(pending && (Math.abs(ev.clientX - startX) > 10 || Math.abs(ev.clientY - startY) > 10)){
+        pending = false; panning = true; clearTimeout(holdTimer);
+      }
+      if(panning){
+        board.scrollLeft = sl0 - (ev.clientX - startX);
+        board.scrollTop = st0 - (ev.clientY - startY);
+        return;
+      }
+      if(!dragging) return;
       lastX = ev.clientX; lastY = ev.clientY;
       if(Math.abs(lastX - startX) > 6 || Math.abs(lastY - startY) > 6) moved = true;
       applyDrag();
     });
     el.addEventListener('touchmove', function(ev){ if(dragging && ev.cancelable) ev.preventDefault(); }, { passive:false });
     el.addEventListener('contextmenu', function(ev){ if(IS_TOUCH) ev.preventDefault(); });
+    /* Tras un toque, el navegador simula un clic de ratón que quitaba el foco de la caja de texto */
+    el.addEventListener('mousedown', function(ev){ if(IS_TOUCH && ev.target !== ta && !ev.target.closest('.drow')) ev.preventDefault(); });
     function endDrag(ev){
       clearTimeout(holdTimer);
-      var tap = pending && ev.type === 'pointerup';
-      pending = false;
+      /* Un toque corto, o uno largo en el que el dedo no se movió, cuenta como toque */
+      var tap = ev.type === 'pointerup' && (pending || (dragging && !moved));
+      pending = false; panning = false;
       if(dragging){
         dragging = false;
         cancelAnimationFrame(raf);
