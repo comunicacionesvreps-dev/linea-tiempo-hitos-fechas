@@ -1,4 +1,4 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><title>Línea de tiempo fechada</title>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Línea de tiempo fechada</title></head><body>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;600;700&display=swap">
@@ -169,6 +169,18 @@
   #welcome svg{ margin-bottom:18px; max-width:100%; }
   #welcome h2{ font-size:26px; font-weight:600; margin:0 0 8px; text-wrap:balance; }
   #welcome p{ font-size:15px; line-height:1.55; color:var(--ink-soft); margin:0; max-width:380px; text-wrap:balance; }
+  /* Conteo regresivo de la bienvenida */
+  .countdown{ display:flex; flex-direction:column; align-items:center; gap:8px; margin-top:28px; }
+  .cd-ring{ position:relative; width:64px; height:64px; }
+  .cd-ring svg{ margin:0 !important; transform:rotate(-90deg); }
+  .cd-track{ stroke:var(--line); }
+  .cd-progress{ stroke:var(--accent); stroke-linecap:round; stroke-dasharray:163.4; stroke-dashoffset:0; }
+  .countdown.run .cd-progress{ animation:cdRing var(--cd-dur, 4s) linear forwards; }
+  @keyframes cdRing{ to{ stroke-dashoffset:163.4; } }
+  .cd-num{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:24px; font-weight:700; color:var(--ink); }
+  @keyframes cdPop{ 0%{ transform:scale(1.25); opacity:.4; } 100%{ transform:scale(1); opacity:1; } }
+  .cd-num.pop{ animation:cdPop .35s ease-out; }
+  .cd-label{ font-size:13px; color:var(--ink-soft); }
 
   .btn{
     font-size:13.5px; font-weight:600; border:1px solid var(--accent); background:var(--accent); color:#fff;
@@ -222,6 +234,7 @@
     #sidebar.pulse{ animation:none; box-shadow:inset -5px 0 0 0 var(--ink-soft); }
     .coach-arrow{ animation:none; }
     #welcome{ transition:none; }
+    .countdown.run .cd-progress,.cd-num.pop{ animation:none; }
   }
 </style>
 
@@ -289,6 +302,16 @@
   </svg>
   <h2>Tu línea de tiempo</h2>
   <p>Un recorrido por los hitos que te trajeron hasta aquí.</p>
+  <div class="countdown" id="countdown" role="timer" aria-live="polite">
+    <div class="cd-ring">
+      <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+        <circle class="cd-track" cx="32" cy="32" r="26" fill="none" stroke-width="4"/>
+        <circle class="cd-progress" cx="32" cy="32" r="26" fill="none" stroke-width="4"/>
+      </svg>
+      <span class="cd-num" id="cdNum">4</span>
+    </div>
+    <span class="cd-label">La actividad comienza en unos segundos</span>
+  </div>
 </div>
 
 <script>
@@ -1063,11 +1086,23 @@
   board.scrollTop = Math.max(0, ROAD.startY + 140 - board.clientHeight);
   if(guideDone){ welcome.classList.add('hidden'); }
   else{
-    // La bienvenida se muestra el tiempo suficiente para leerla y luego pasa sola a la guía
-    setTimeout(function(){
+    // La bienvenida muestra un conteo regresivo y luego pasa sola a la guía
+    var CD_SECS = 4, cdLeft = CD_SECS;
+    var cdBox = document.getElementById('countdown'), cdNum = document.getElementById('cdNum');
+    cdBox.style.setProperty('--cd-dur', CD_SECS + 's');
+    cdNum.textContent = cdLeft;
+    requestAnimationFrame(function(){ cdBox.classList.add('run'); });
+    var cdTimer = setInterval(function(){
+      cdLeft--;
+      if(cdLeft > 0){
+        cdNum.textContent = cdLeft;
+        cdNum.classList.remove('pop'); void cdNum.offsetWidth; cdNum.classList.add('pop');
+        return;
+      }
+      clearInterval(cdTimer);
       welcome.classList.add('hidden');
       setTimeout(function(){ openGuide(0, 'full'); }, 450);
-    }, 4500);
+    }, 1000);
   }
 })();
 </script>
